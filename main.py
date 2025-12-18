@@ -56,57 +56,30 @@ class PowerUp(pygame.sprite.Sprite):
         pass
 
 
-class SizePoweruUp(PowerUp):
-    def __init__(self, x: int, y: int) -> None:
-        super().__init__(x, y)
-        self.image.fill(settings.GREEN)
-
-    def on_caught(self) -> None:
-        if paddle.width < 400:
-            paddle.width += 10
-
-
-class MagnetPowerUp(PowerUp):
-    def __init__(self, x: int, y: int) -> None:
-        super().__init__(x, y)
-        self.image.fill(settings.CYAN)
-
-    def on_caught(self):
-        paddle.magnet = 1200
-
-
-class FirePowerUp(PowerUp):
-    def __init__(self, x: int, y: int) -> None:
-        super().__init__(x, y)
-        self.image.fill(settings.RED)
-
-    def on_caught(self):
-        paddle.fires += 5
-        if paddle.fires > 30:
-            paddle.fires = 30
-
-
-class x3PowerUp(PowerUp):
+class WidthIncreasePowerUp(PowerUp):
     def __init__(self, x: int, y: int) -> None:
         super().__init__(x, y)
         self.image.fill(settings.BLUE)
 
-    def on_caught(self):
-        for i in range(2):
-            new_ball = Ball(paddle.rect.centerx, paddle.rect.y - 5)
-            new_ball.moving = True
-            new_ball.velocity.x = (-1) ** i
-            balls.add(new_ball)
+    def on_caught(self) -> None:
+        global brick_score, score
+        if paddle.width < settings.WIDTH:
+            paddle.width += 20
+            brick_score = max(1, brick_score - 1)
+            score += 1  # 蓝道具增加1分
 
 
-class BallPowerUp(PowerUp):
+class WidthDecreasePowerUp(PowerUp):
     def __init__(self, x: int, y: int) -> None:
         super().__init__(x, y)
-        self.image.fill(settings.YELLOW)
+        self.image.fill(settings.RED)
 
-    def on_caught(self):
-        for ball in balls:
-            ball.fire = 1200
+    def on_caught(self) -> None:
+        global brick_score, score
+        if paddle.width > 40:
+            paddle.width -= 20
+            brick_score += 1
+            score -= 1  # 红道具减少1分
 
 
 class Explosion(pygame.sprite.Sprite):
@@ -182,16 +155,15 @@ class Ball(pygame.sprite.Sprite):
 
             # Collision with Paddle
             if pygame.sprite.collide_rect(self, paddle):
-                offset = self.rect.centerx - paddle.rect.centerx
-                self.velocity.x = settings.BALL_SPEED * math.sin(
-                    2 * offset / paddle.width
-                )
-                self.velocity.y = -math.sqrt(
-                    abs(settings.BALL_SPEED**2 - self.velocity.x**2)
-                )
-                if paddle.magnet > 0:
-                    self.offset = self.rect.centerx - paddle.rect.centerx
-                    self.moving = False
+                # Ensure ball bounces off paddle
+                if self.velocity.y > 0:  # Only bounce if ball is moving downward
+                    offset = self.rect.centerx - paddle.rect.centerx
+                    self.velocity.x = settings.BALL_SPEED * math.sin(
+                        2 * offset / paddle.width
+                    )
+                    self.velocity.y = -math.sqrt(
+                        abs(settings.BALL_SPEED**2 - self.velocity.x**2)
+                    )
 
             # Collision with Target
             block = pygame.sprite.spritecollideany(self, blocks)
@@ -370,8 +342,15 @@ class Block(Target):
         blocks.remove(self)
         self.kill()
 
-        global score
-        score += 10
+        global score, brick_score
+        score += brick_score * 10
+
+        # Randomly drop powerups
+        drop_chance = random.random()
+        if drop_chance < 0.2:
+            powerups.add(WidthIncreasePowerUp(self.rect.centerx, self.rect.centery))
+        elif drop_chance < 0.4:
+            powerups.add(WidthDecreasePowerUp(self.rect.centerx, self.rect.centery))
 
 
 class Brick(Target):
@@ -379,14 +358,13 @@ class Brick(Target):
         super().__init__(assets.BRICK_IMAGES[1], 2, x, y)
 
     def destroy(self):
+        global score, brick_score
         if self.life == 2:
             sprites.add(
                 Explosion("PUFF_SMOKE_IMAGES", self.rect.centerx, self.rect.centery)
             )
             self.life = 1
             self.image = assets.BRICK_IMAGES[0]
-
-            global score
             score += 5
         else:
             sprites.add(
@@ -394,20 +372,15 @@ class Brick(Target):
                     "BRICK_EXPLOSION_IMAGES", self.rect.centerx, self.rect.centery
                 )
             )
-            powerups.add(
-                random.choice(
-                    [
-                        BallPowerUp(self.rect.centerx, self.rect.centery),
-                        x3PowerUp(self.rect.centerx, self.rect.centery),
-                        SizePoweruUp(self.rect.centerx, self.rect.centery),
-                        MagnetPowerUp(self.rect.centerx, self.rect.centery),
-                        FirePowerUp(self.rect.centerx, self.rect.centery),
-                    ]
-                )
-            )
+            # Randomly drop powerups
+            drop_chance = random.random()
+            if drop_chance < 0.2:
+                powerups.add(WidthIncreasePowerUp(self.rect.centerx, self.rect.centery))
+            elif drop_chance < 0.4:
+                powerups.add(WidthDecreasePowerUp(self.rect.centerx, self.rect.centery))
             blocks.remove(self)
             self.kill()
-            score += 50
+            score += brick_score * 10
 
 
 class Lava(Target):
@@ -422,11 +395,11 @@ class Lava(Target):
             self.counter = 0
 
     def destroy(self) -> None:
+        global score, brick_score
         sprites.add(FireExplosion(self.rect.centerx, self.rect.centery))
         blocks.remove(self)
         self.kill()
-        global score
-        score += 100
+        score += brick_score * 100
 
 
 class LevelText(pygame.sprite.Sprite):
@@ -495,24 +468,39 @@ def load_sprites() -> None:
 def next_level() -> None:
     global level
     level += 1
-    try:
-        with open(path.join("assets", "levels", f"{level}.txt")) as file:
-            rows = file.readlines()
-            for i in range(len(rows)):
-                for j in range(len(rows[i])):
-                    char = rows[i][j]
-                    index = ord(char) - ord("a")
-                    if index in range(25):
-                        blocks.add(
-                            Block(assets.BLOCK_IMAGES[index], 48 * j + 12, 24 * i + 12)
-                        )
-                    elif char == "1":
-                        blocks.add(Brick(48 * j + 12, 24 * i + 12))
-                    elif char == "2":
-                        blocks.add(Lava(48 * j + 12, 24 * i + 12))
-    except:
-        level = 0
-        next_level()
+    # Generate random level instead of loading from file
+    generate_random_level()
+
+
+def generate_random_level() -> None:
+    # Clear existing blocks
+    for block in blocks:
+        blocks.remove(block)
+        block.kill()
+    
+    # Generate random blocks
+    rows = 8
+    cols = 28
+    for i in range(rows):
+        for j in range(cols):
+            # Randomly choose block type
+            block_type = random.choices(["normal", "strong", "none"], weights=[0.5, 0.2, 0.3])[0]
+            if block_type == "normal":
+                # Add normal block (1-hit)
+                index = random.randint(0, 24)
+                blocks.add(Block(assets.BLOCK_IMAGES[index], 48 * j + 12, 24 * i + 12))
+            elif block_type == "strong":
+                # Add strong block (2-hit)
+                blocks.add(Brick(48 * j + 12, 24 * i + 12))
+    
+    # Reset ball to initial position
+    for ball in balls:
+        balls.remove(ball)
+        ball.kill()
+    new_ball = Ball(paddle.rect.centerx, paddle.rect.y - 12)
+    balls.add(new_ball)
+    
+    # Show level text
     LevelText()
 
 
@@ -543,6 +531,8 @@ def __main__() -> None:
     # Score Rect
     global score
     score = 0
+    global brick_score
+    brick_score = 1
     score_text = font.render(str(score), True, settings.WHITE)
     score_rect = pygame.Rect(24, 0, 400, 100)
 
@@ -563,11 +553,34 @@ def __main__() -> None:
     global game_started
     game_started = False
 
+    global game_paused
+    game_paused = False
+
     global fadeout, alpha
     black_screen = pygame.Surface((settings.WIDTH, settings.HEIGHT)).convert()
     black_screen.fill(settings.BLACK)
     fadeout = False
     alpha = 0
+
+    # Load first level from file
+    def load_first_level():
+        # 手动创建第一关布局，确保砖块完整
+        # 创建一个网格布局的砖块
+        rows = 5
+        cols = 10
+        start_x = (settings.WIDTH - cols * 48) // 2
+        start_y = 80
+        
+        for i in range(rows):
+            for j in range(cols):
+                x = start_x + j * 48 + 12
+                y = start_y + i * 24 + 12
+                # 交替创建普通砖块和强化砖块
+                if (i + j) % 2 == 0:
+                    index = random.randint(0, 24)
+                    blocks.add(Block(assets.BLOCK_IMAGES[index], x, y))
+                else:
+                    blocks.add(Brick(x, y))
 
     while running:
         screen.blit(assets.BACKGROUND_IMAGE, (0, 0))
@@ -582,10 +595,12 @@ def __main__() -> None:
                 fadeout = False
                 alpha = 0
                 load_sprites()
-                next_level()
+                # Load first level from file
+                load_first_level()
+                level += 1
         else:
             if len(blocks) == 0:
-                fadeout = True
+                generate_random_level()
 
             # If all balls are lost, respawn 1 and shorten the paddle
             if len(balls) == 0:
@@ -597,52 +612,18 @@ def __main__() -> None:
             # The score
             score_text = font.render(str(score), True, settings.WHITE)
 
-            # Update sprites
-            sprites.update()
-            powerups.update()
-            balls.update()
-            walls.update()
-            blocks.update()
+            if not game_paused:
+                # Update sprites
+                sprites.update()
+                powerups.update()
+                balls.update()
+                walls.update()
+                blocks.update()
 
             # Draw/Render sprites
             # The left and right curvatures of the paddle
             screen.blit(assets.PADDLE_LEFT, (paddle.rect.x - 4, paddle.rect.y))
             screen.blit(assets.PADDLE_RIGHT, (paddle.rect.right - 8, paddle.rect.y))
-
-            # Progress bars for powerups
-            if paddle.magnet:
-                pygame.draw.rect(
-                    screen,
-                    settings.WHITE,
-                    pygame.Rect(10, settings.HEIGHT - 20, 302, 10),
-                    1,
-                )
-                pygame.draw.rect(
-                    screen,
-                    settings.CYAN,
-                    pygame.Rect(12, settings.HEIGHT - 18, paddle.magnet // 4, 6),
-                )
-
-            if paddle.fires:
-                pygame.draw.rect(
-                    screen,
-                    settings.WHITE,
-                    pygame.Rect(
-                        settings.CENTER[0] - 150, settings.HEIGHT - 20, 302, 10
-                    ),
-                    1,
-                )
-                for i in range(paddle.fires):
-                    pygame.draw.rect(
-                        screen,
-                        settings.RED,
-                        pygame.Rect(
-                            settings.CENTER[0] - 148 + i * 10,
-                            settings.HEIGHT - 18,
-                            8,
-                            6,
-                        ),
-                    )
 
             # The sprites
             walls.draw(screen)
@@ -652,29 +633,37 @@ def __main__() -> None:
             powerups.draw(screen)
             screen.blit(score_text, score_rect)
 
+            # Draw pause text if paused
+            if game_paused:
+                pause_text = font.render("PAUSED", True, settings.WHITE)
+                pause_rect = pause_text.get_rect()
+                pause_rect.center = settings.CENTER
+                screen.blit(pause_text, pause_rect)
+
         # Event Handling
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    running = False
+                    if game_started and not fadeout:
+                        game_paused = not game_paused
+                    else:
+                        running = False
             elif event.type == pygame.MOUSEMOTION:
-                paddle.rect.centerx = pygame.mouse.get_pos()[0]
-                if paddle.rect.x < 0:
-                    paddle.rect.x = 0
-                elif paddle.rect.right > settings.WIDTH:
-                    paddle.rect.right = settings.WIDTH
+                if game_started and not fadeout and not game_paused:
+                    paddle.rect.centerx = pygame.mouse.get_pos()[0]
+                    if paddle.rect.x < 0:
+                        paddle.rect.x = 0
+                    elif paddle.rect.right > settings.WIDTH:
+                        paddle.rect.right = settings.WIDTH
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if not game_started:
                     game_started = True
                     fadeout = True
-                else:
+                elif not game_paused:
                     for ball in balls:
                         ball.moving = True
-                    if paddle.fires > 0:
-                        paddle.fire()
-                        paddle.fires -= 1
 
         # Flip the screen
         pygame.display.flip()
