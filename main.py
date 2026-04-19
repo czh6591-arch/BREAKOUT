@@ -109,6 +109,17 @@ class BallPowerUp(PowerUp):
             ball.fire = 1200
 
 
+class LifePowerUp(PowerUp):
+    def __init__(self, x: int, y: int) -> None:
+        super().__init__(x, y)
+        self.image.fill(settings.MAGENTA)
+
+    def on_caught(self):
+        global lives
+        if lives < 5:
+            lives += 1
+
+
 class Explosion(pygame.sprite.Sprite):
     def __init__(self, image_sequence: str, x: int, y: int) -> None:
         super().__init__()
@@ -373,6 +384,10 @@ class Block(Target):
         global score
         score += 10
 
+        global level
+        if level == 1:
+            powerups.add(LifePowerUp(self.rect.centerx, self.rect.centery))
+
 
 class Brick(Target):
     def __init__(self, x: int, y: int) -> None:
@@ -394,17 +409,21 @@ class Brick(Target):
                     "BRICK_EXPLOSION_IMAGES", self.rect.centerx, self.rect.centery
                 )
             )
-            powerups.add(
-                random.choice(
-                    [
-                        BallPowerUp(self.rect.centerx, self.rect.centery),
-                        x3PowerUp(self.rect.centerx, self.rect.centery),
-                        SizePoweruUp(self.rect.centerx, self.rect.centery),
-                        MagnetPowerUp(self.rect.centerx, self.rect.centery),
-                        FirePowerUp(self.rect.centerx, self.rect.centery),
-                    ]
+            global level
+            if level == 1:
+                powerups.add(LifePowerUp(self.rect.centerx, self.rect.centery))
+            else:
+                powerups.add(
+                    random.choice(
+                        [
+                            BallPowerUp(self.rect.centerx, self.rect.centery),
+                            x3PowerUp(self.rect.centerx, self.rect.centery),
+                            SizePoweruUp(self.rect.centerx, self.rect.centery),
+                            MagnetPowerUp(self.rect.centerx, self.rect.centery),
+                            FirePowerUp(self.rect.centerx, self.rect.centery),
+                        ]
+                    )
                 )
-            )
             blocks.remove(self)
             self.kill()
             score += 50
@@ -540,11 +559,19 @@ def __main__() -> None:
     global level
     level = 0
 
+    # Lives
+    global lives
+    lives = 3
+
     # Score Rect
     global score
     score = 0
     score_text = font.render(str(score), True, settings.WHITE)
     score_rect = pygame.Rect(24, 0, 400, 100)
+
+    # Lives Text
+    lives_text = font.render(f"Lives: {lives}", True, settings.WHITE)
+    lives_rect = pygame.Rect(settings.WIDTH - 400, 0, 400, 100)
 
     # Clock
     clock = pygame.time.Clock()
@@ -587,15 +614,20 @@ def __main__() -> None:
             if len(blocks) == 0:
                 fadeout = True
 
-            # If all balls are lost, respawn 1 and shorten the paddle
+            # If all balls are lost, respawn 1 and subtract a life
             if len(balls) == 0:
-                paddle.get_smaller()
-                paddle.update()
-                new_ball = Ball(paddle.rect.centerx, paddle.rect.y - 5)
-                balls.add(new_ball)
+                lives -= 1
+                if lives <= 0:
+                    running = False
+                else:
+                    new_ball = Ball(paddle.rect.centerx, paddle.rect.y - 5)
+                    balls.add(new_ball)
 
             # The score
             score_text = font.render(str(score), True, settings.WHITE)
+            
+            # The lives
+            lives_text = font.render(f"Lives: {lives}", True, settings.WHITE)
 
             # Update sprites
             sprites.update()
@@ -651,6 +683,7 @@ def __main__() -> None:
             balls.draw(screen)
             powerups.draw(screen)
             screen.blit(score_text, score_rect)
+            screen.blit(lives_text, lives_rect)
 
         # Event Handling
         for event in pygame.event.get():
